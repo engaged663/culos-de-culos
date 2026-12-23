@@ -1,5 +1,5 @@
 // Guarda el juego en el navegador: tras la primera visita abre al momento aunque el servidor tarde en responder.
-const C = 'cdc-mxzi09go', FILES = ["./","main.css?mxzi09go","main.js?mxzi09go","fonts/lilita.woff2","fonts/nunito.woff2"];
+const C = 'cdc-mxzr4jpe', FILES = ["./","main.css?mxzr4jpe","main.js?mxzr4jpe","fonts/lilita.woff2","fonts/nunito.woff2"];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(C).then((c) => c.addAll(FILES))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('cdc-') && x !== C).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
