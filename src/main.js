@@ -20,12 +20,15 @@ let toastT; const toast = (s, d = 2600) => { const t = $('#toast'); t.textConten
 // ---------- estado
 let mode = 'menu', G = null, net = null, friend = null, myRole = 'pig', screen = '', pendingRemote = null; const cams = [0, 1].map(() => new THREE.PerspectiveCamera(S.fov, 1, 0.1, 900));
 const inp = new Input(cv, () => S, { split: () => mode === 'split', touchpad: () => toast('Touchpad detectado: desliza con dos dedos para girar la cámara'), unlock: () => { if (G && !screen && mode !== 'split') pause(); }, key: onKey });
+const keepRoom = () => { try { sessionStorage.setItem('cdc-room', JSON.stringify({ code: net.code, host: net.isHost, role: myRole })); } catch { /* sin sesión */ } };
 const online = () => mode === 'online', isHost = () => !!net?.isHost;
 gfx.apply(S); addEventListener('resize', () => gfx.resize()); addEventListener('pointerdown', () => { initAudio(); setVol(S.sfx, S.mus); }, { capture: true }); addEventListener('keydown', () => initAudio(), { once: true });
 document.addEventListener('click', (e) => { if (e.target.closest('button')) sfx('ui'); });
 
 // ---------- partida
+let joined = false, askT = 0; // joined: esta página ya ha entrado en alguna partida
 function startLevel(d) { // d: {id, seed, run, T, st, diff}
+  joined = true;
   const def = buildDef(d.id, d.seed); $('#load i').textContent = def.boss ? 'El jefe se está sentando…' : ['Puliendo duraznos…', 'Peinando al león…', 'Ensayando el uwu…', 'Inflando culos…'][Math.random() * 4 | 0]; $('#load').classList.remove('off'); closeUI(); hud.innerHTML = bub.innerHTML = ''; bub._v = ''; G?.v.dispose(); G = null;
   requestAnimationFrame(() => setTimeout(() => {
     try { const w = new World(getLevel(d.id, d.seed), { speed: d.diff || 1, solo: mode === 'solo' }); if (d.T) { w.T = d.T; w.ht = d.T * w.hs; } for (const [k, v] of d.st || []) w.st.set(k, v); const hats = mode === 'online' ? { [myRole]: save.hat[myRole], [other(myRole)]: friend?.hat || 'nada' } : save.hat; const v = new LevelView(w, gfx, hats);
@@ -34,7 +37,7 @@ function startLevel(d) { // d: {id, seed, run, T, st, diff}
     } catch (e) { console.error(e); toast('No se pudo cargar el nivel: ' + e.message, 6000); showMenu(); } requestAnimationFrame(() => $('#load').classList.add('off'));
   }, 30));
 }
-const go = (id, seed) => { const d = { id, seed, run: (Math.random() * 1e9) | 0, diff: S.diff }; if (online()) { if (!net.up) return toast('Tu compi no está conectado'); if (!isHost()) { net.send({ t: 'req', id, seed }); toast('Avisando a tu compi…'); return; } net.send({ t: 'start', ...d }); } startLevel(d); };
+const go = (id, seed) => { const d = { id, seed, run: (Math.random() * 1e9) | 0, diff: S.diff }; if (online()) { if (!net.up) return toast('Tu compi no está conectado'); if (!isHost()) { net.send({ t: 'req', id, seed }); toast('Avisando a tu compi…'); return; } net.send({ t: 'start', role: myRole, ...d }); } startLevel(d); };
 const leave = () => { G?.v.dispose(); G = null; hud.innerHTML = bub.innerHTML = ''; inp.active = false; document.exitPointerLock?.(); };
 function quit() { if (online()) { if (net.up) net.send({ t: 'lobby' }); leave(); menuScene(); showLobby(); } else { leave(); menuScene(); showLevels(); } }
 
@@ -57,14 +60,14 @@ function sendNet(dt) {
 }
 function onMsg(m) {
   switch (m.t) {
-    case 'hello': friend = { name: m.name, hat: m.hat, max: m.max }; if (!isHost()) myRole = other(m.role); if (G && !m.ig) net.send({ t: 'start', ...G.d, T: G.w.T, st: [...G.w.st] }); if (screen === 'lobby') showLobby(); toast(`${friend.name || 'Tu compi'} está aquí`); break;
-    case 'role': myRole = other(m.role); sessionStorage.setItem('cdc-room', JSON.stringify({ code: net.code, host: net.isHost, role: myRole })); if (screen === 'lobby') showLobby(); break;
+    case 'hello': friend = { name: m.name, hat: m.hat, max: m.max }; if (!isHost()) { myRole = other(m.role); keepRoom(); } if (G && !m.ig) net.send({ t: 'start', role: myRole, ...G.d, T: G.w.T, st: [...G.w.st] }); if (screen === 'lobby') showLobby(); toast(`${friend.name || 'Tu compi'} está aquí`); break;
+    case 'role': myRole = other(m.role); keepRoom(); if (screen === 'lobby') showLobby(); break;
     case 'hat': friend && (friend.hat = m.hat); if (G) setHat(G.v.chars[other(myRole)], m.hat); if (screen === 'lobby') showLobby(); break;
     case 'req': if (isHost()) go(m.id, m.seed); break;
-    case 'start': if (G && G.run === m.run) break; startLevel(m); break;
+    case 'start': { if (G && G.run === m.run) break; const { t, role, ...d } = m; if (role) { myRole = other(role); keepRoom(); } startLevel(d); break; }
     case 'lobby': if (G) { leave(); menuScene(); toast('Tu compi volvió a la sala'); showLobby(); } break;
     case 'emote': if (G) emote(other(myRole), m.e); break;
-    case 's': if (!G || m.run !== G.run) { if (G && isHost()) { const n = performance.now(); if (n - (G.fixT || 0) > 4000 && n - G.ready > 5000) { G.fixT = n; net.send({ t: 'start', ...G.d, T: G.w.T, st: [...G.w.st] }); } } break; } G.remote.push(m); if (!isHost()) { const e = m.T + net.rtt / 2 - G.w.T; if (Math.abs(e) > 0.4) { G.w.T += e; G.w.ht = G.w.T * G.w.hs; G.rate = 1; } else G.rate = 1 + clamp(e * 0.6, -0.04, 0.04); } break;
+    case 's': if (!G && !joined && performance.now() - askT > 2500) { askT = performance.now(); hello(); } if (!G || m.run !== G.run) { if (G && isHost()) { const n = performance.now(); if (n - (G.fixT || 0) > 4000 && n - G.ready > 5000) { G.fixT = n; net.send({ t: 'start', role: myRole, ...G.d, T: G.w.T, st: [...G.w.st] }); } } break; } G.remote.push(m); if (!isHost()) { const e = m.T + net.rtt / 2 - G.w.T; if (Math.abs(e) > 0.4) { G.w.T += e; G.w.ht = G.w.T * G.w.hs; G.rate = 1; } else G.rate = 1 + clamp(e * 0.6, -0.04, 0.04); } break;
     case 'b': if (!G || m.run !== G.run) break; for (const o of m.m) { if (o.t === 'k') G.w.merge(o.k, o.v); else if (o.t === 'toss') G.w.launch(G.w.players[myRole], o); else if (o.t === 'fx') { const p = G.w.players[o.r]; if (['roar', 'uwu', 'toss'].includes(o.f)) { p.anim = o.f; p.animT = 0; } if (o.f === 'jump' || o.f === 'boing') p.sq = 0.3; if (o.f === 'land') p.sq = -0.3; if (o.f === 'boing') { const me = G.w.players[myRole]; if (Math.hypot(me.x - p.x, me.z - p.z) < 1.3) me.sq = -0.4; } fx({ t: o.f, p, x: o.x, y: o.y, z: o.z, v: -20 }); } } break;
     case 'm': if (G && m.run === G.run) for (const [k, v] of m.e) G.w.merge(k, v); break;
   }
@@ -137,7 +140,7 @@ const hatRow = (role) => `<div class="hats">${HATS.map((h, i) => `<button data-h
 const bindHats = (cb) => ui.querySelectorAll('[data-h]').forEach((b) => b.addEventListener('click', () => { save.hat[b.dataset.r] = b.dataset.h; store(); if (menu) setHat(menu.v.chars[b.dataset.r], b.dataset.h); if (online() && net.up) net.send({ t: 'hat', hat: save.hat[myRole] }); cb(); }));
 function showLobby() {
   mode = 'online'; const link = location.origin + location.pathname + '?sala=' + net.code; open('lobby', `<div class="panel"><div class="head"><h2>Sala</h2><button class="btn s" id="st">Ajustes</button><button class="btn s" id="b">Salir</button></div><div class="row"><div class="code">${net.code}</div><button class="btn g" id="cp" style="flex:0 1 auto">Copiar enlace</button><div style="flex:1;min-width:180px"><label class="note" for="n">Tu nombre</label><input type="text" id="n" maxlength="14" placeholder="Escribe tu nombre" value="${esc(save.name)}"></div></div><p class="note" id="ls"></p><div class="who">${['pig', 'lion'].map((r) => { const me = r === myRole; return `<div class="slot ${r} ${!me && !friend ? 'off' : ''}"><div class="d">${NAME[r]}</div><div>${me ? `<b>${esc(save.name || 'Tú')}</b> (tú)` : friend ? `<b>${esc(friend.name || 'Tu compi')}</b>` : 'Esperando a tu compi…'}</div><div class="note">${r === 'pig' ? 'Doble salto, culazo y uwu' : 'Rugido, zarpazo y superlanzamiento'}</div>${me ? hatRow(r) : ''}</div>`; }).join('<button class="btn s" id="sw" style="align-self:center">Cambiar</button>')}</div><button class="btn p" id="g" style="width:100%" ${net.up ? '' : 'disabled'}>Elegir nivel</button></div>`, true);
-  on('#b', () => { closeNet(); myRole = 'pig'; showMenu(); }); on('#st', () => showSettings(showLobby)); on('#cp', async () => { try { await navigator.clipboard.writeText(link); toast('Enlace copiado. ¡Pásaselo a tu compi!'); } catch { prompt('Copia este enlace:', link); } }); on('#sw', () => { myRole = other(myRole); sessionStorage.setItem('cdc-room', JSON.stringify({ code: net.code, host: net.isHost, role: myRole })); if (net.up) net.send({ t: 'role', role: myRole }); showLobby(); }); on('#g', showLevels); on('#n', (e) => { save.name = e.target.value.trim(); store(); if (net.up) hello(); }, 'change'); bindHats(showLobby); lobbyStatus();
+  on('#b', () => { closeNet(); myRole = 'pig'; showMenu(); }); on('#st', () => showSettings(showLobby)); on('#cp', async () => { try { await navigator.clipboard.writeText(link); toast('Enlace copiado. ¡Pásaselo a tu compi!'); } catch { prompt('Copia este enlace:', link); } }); on('#sw', () => { myRole = other(myRole); keepRoom(); if (net.up) net.send({ t: 'role', role: myRole }); showLobby(); }); on('#g', showLevels); on('#n', (e) => { save.name = e.target.value.trim(); store(); if (net.up) hello(); }, 'change'); bindHats(showLobby); lobbyStatus();
 }
 function lobbyStatus() { const e = $('#ls', ui); if (!e || !net) return; e.innerHTML = net.up ? `<i class="dot ${net.rtc ? 'ok' : 'md'}" style="display:inline-block"></i> Conectados ${net.rtc ? 'directamente' : 'por servidor puente'} · ${Math.round(net.rtt * 1000)} ms` : net.relay ? 'Pásale el enlace o el código a tu compi. Esta página lo detecta sola.' : 'Conectando con el servidor de salas…'; const g = $('#g', ui); if (g) g.disabled = !net.up; }
 let wt = 0; function showLevels(w) {
@@ -160,4 +163,5 @@ let dirty = false; function rebuild() { if (!dirty) return; dirty = false; if (G
 
 // ---------- arranque
 window.__cdc = { get G() { return G; }, get net() { return net; }, S, inp, gfx, go, startSolo: (id, seed) => { mode = 'solo'; startLevel({ id, seed, run: 1, diff: 1 }); }, mode: (m) => { mode = m; }, resume };
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 document.fonts.load('40px "Lilita One"').finally(() => { const q = (new URLSearchParams(location.search).get('sala') || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); let r = null; try { r = JSON.parse(sessionStorage.getItem('cdc-room')); } catch { /* sin sala */ } showMenu(); if (q.length === 6) { if (r?.code === q && r.role) myRole = r.role; mode = 'online'; openNet(q, r?.code === q && r.host); } requestAnimationFrame((t) => { last = t; frame(t); $('#load').classList.add('off'); }); });
