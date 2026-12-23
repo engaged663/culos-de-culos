@@ -7,3 +7,5 @@ Juego cooperativo 3D para dos en el navegador: un cerdito uwu y su león de masc
 - `src/sim.js` contiene las físicas y los jefes, `src/modules.js` los 24 tipos de reto, `src/levels.js` los niveles, `src/view.js` y `src/gfx.js` los gráficos, `src/net.js` el online.
 
 El online usa WebRTC entre los dos navegadores. Unos servidores MQTT públicos los presentan y hacen de respaldo, con los mensajes cifrados mediante el código de sala.
+
+En móvil y tableta hay controles táctiles: pulgar izquierdo para moverse, arrastrar a la derecha para la cámara y botones para saltar, habilidades y lanzar.

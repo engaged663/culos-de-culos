@@ -8,11 +8,12 @@ class Mqtt {
   open() {
     if (this.dead) return; let ws; try { ws = this.ws = new WebSocket(this.url, 'mqtt'); } catch { return; } ws.binaryType = 'arraybuffer'; const wd = setTimeout(() => { if (!this.ok) ws.close(); }, 9000); let buf = new Uint8Array(0);
     ws.onopen = () => { const id = te.encode('c' + rid()); ws.send(this.pk(0x10, [0, 4, 77, 81, 84, 84, 4, 2, 0, 40, 0, id.length, ...id])); };
-    ws.onmessage = (e) => { const d = new Uint8Array(e.data), n = new Uint8Array(buf.length + d.length); n.set(buf); n.set(d, buf.length); buf = n; for (;;) { if (buf.length < 2) return; let len = 0, m = 1, i = 1, b; do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * m; m *= 128; } while (b & 128); if (buf.length < i + len) return; const t = buf[0] >> 4, p = buf.slice(i, i + len); buf = buf.slice(i + len); if (t === 2) { const q = te.encode(this.topic); ws.send(this.pk(0x82, [0, 1, 0, q.length, ...q, 0])); } else if (t === 9) { this.ok = true; this.onState(); } else if (t === 3) { const tl = (p[0] << 8) | p[1]; this.onMsg(p.slice(2 + tl)); } } };
+    ws.onmessage = (e) => { this.rx = performance.now(); const d = new Uint8Array(e.data), n = new Uint8Array(buf.length + d.length); n.set(buf); n.set(d, buf.length); buf = n; for (;;) { if (buf.length < 2) return; let len = 0, m = 1, i = 1, b; do { if (i >= buf.length) return; b = buf[i++]; len += (b & 127) * m; m *= 128; } while (b & 128); if (buf.length < i + len) return; const t = buf[0] >> 4, p = buf.slice(i, i + len); buf = buf.slice(i + len); if (t === 2) { const q = te.encode(this.topic); ws.send(this.pk(0x82, [0, 1, 0, q.length, ...q, 0])); } else if (t === 9) { this.ok = true; this.onState(); } else if (t === 3) { const tl = (p[0] << 8) | p[1]; this.onMsg(p.slice(2 + tl)); } } };
     ws.onclose = () => { clearTimeout(wd); this.ok = false; clearInterval(this.pi); this.onState(); if (!this.dead) setTimeout(() => this.open(), 2500 + Math.random() * 2000); }; ws.onerror = () => {}; clearInterval(this.pi); this.pi = setInterval(() => { if (ws.readyState === 1) ws.send(new Uint8Array([0xc0, 0])); }, 20000);
   }
   pk(h, body) { const l = []; let n = body.length; do { let b = n % 128; n = (n / 128) | 0; if (n) b |= 128; l.push(b); } while (n); const o = new Uint8Array(1 + l.length + body.length); o[0] = h; o.set(l, 1); o.set(body, 1 + l.length); return o; }
   pub(topic, data) { if (!this.ok || this.ws.readyState !== 1 || this.ws.bufferedAmount > 60000) return false; const t = te.encode(topic), b = new Uint8Array(2 + t.length + data.length); b[1] = t.length; b.set(t, 2); b.set(data, 2 + t.length); this.ws.send(this.pk(0x30, b)); return true; }
+  wake() { const ws = this.ws, t = performance.now(); if (ws?.readyState !== 1) return; try { ws.send(new Uint8Array([0xc0, 0])); } catch { /* se cierra abajo */ } setTimeout(() => { if (ws === this.ws && !(this.rx > t) && !this.dead) { ws.onclose?.(); ws.onclose = null; try { ws.close(); } catch { /* ya cerrado */ } } }, 2500); }
   close() { this.dead = true; clearInterval(this.pi); try { this.ws.close(); } catch { /* ya cerrado */ } }
 }
 export class Net {
@@ -25,6 +26,7 @@ export class Net {
     this.mine = t + (this.isHost ? '/h' : '/g'); this.their = t + (this.isHost ? '/g' : '/h'); this.br = BROKERS.map((u) => new Mqtt(u, this.mine, (d) => this.recvRelay(d), () => this.cb.status?.()));
     this.timer = setInterval(() => this.tick(), 1000); setTimeout(() => this.tick(), 600); setTimeout(() => this.tick(), 1500);
   }
+  wake() { this.br?.forEach((b) => b.wake()); }
   get relay() { return !!this.br?.some((b) => b.ok); }
   tick() {
     if (!this.up) this.relaySend({ t: 'hi', id: this.id }); else { this.send({ t: 'ping', c: performance.now() }, false); if (!this.rtc && this.isHost && performance.now() - (this.rtcAt || 0) > Math.min(20000, 3000 + 3500 * (this.tries || 0))) this.startRtc(); }
