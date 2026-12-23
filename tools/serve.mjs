@@ -1,0 +1,3 @@
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
+const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }; const root = path.resolve('dist');
+http.createServer((q, r) => { let p = path.join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (!p.startsWith(root)) return r.writeHead(403).end(); if (p.endsWith(path.sep)) p += 'index.html'; fs.readFile(p, (e, d) => { if (e) return r.writeHead(404).end(); r.writeHead(200, { 'content-type': T[path.extname(p)] || 'text/plain', 'cache-control': 'no-store' }); r.end(d); }); }).listen(8123, '127.0.0.1');
